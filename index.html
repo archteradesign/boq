@@ -192,7 +192,8 @@ nav.tabs a.on{color:var(--brand)}
   var PK = ['ECONOMIC','MEDIUM','VIP','ULTRA VIP','SUPER ULTRA VIP','ELITE','LUXURY'];
 
   function round2(n){ return Math.round(n*100)/100; }
-  function localDate(){ var d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset()*60000).toISOString().slice(0,10); }
+  function fmtDate(d){ return d.getFullYear() + '-' + ('0'+(d.getMonth()+1)).slice(-2) + '-' + ('0'+d.getDate()).slice(-2); }
+  function localDate(){ return fmtDate(new Date()); }
   function num(v){ var n = parseFloat(v); return isFinite(n) ? n : 0; }
 
   /* ---------- derived measurements ---------- */
@@ -260,27 +261,37 @@ nav.tabs a.on{color:var(--brand)}
       var ov = (project.overrides && project.overrides[it.id]) || {};
       if (ov.hidden) return;
       if (ov.qty != null && ov.qty !== '') q = num(ov.qty);
-      var price = ov.price != null && ov.price !== '' ? num(ov.price) : num(book[it.id]);
-      var total = round2(q * price);
+      var hasOv = ov.price != null && ov.price !== '';
+      var hasBook = book[it.id] != null && book[it.id] !== '';
+      var priced = hasOv || hasBook;
+      var price = priced ? num(hasOv ? ov.price : book[it.id]) : null;
+      var total = priced ? round2(q * price) : null;
       var line = { id: it.id, name: it.ar, unit: it.u, qty: q, price: price, total: total,
+                   priced: priced, unpriced: !priced && q > 0,
                    sc: it.sc, edited: ov.qty != null || ov.price != null };
       var b = byBand[it.b] || byBand['1'];
-      b.lines.push(line); b.total = round2(b.total + total);
+      b.lines.push(line); b.total = round2(b.total + (total || 0));
     });
     /* items he adds by hand later */
     (project.extras || []).forEach(function (x) {
       var b = byBand[x.band] || byBand['1'];
       if (!b) return;
-      var total = round2(num(x.qty) * num(x.price));
+      var xPriced = x.price != null && x.price !== '';
+      var xTotal = xPriced ? round2(num(x.qty) * num(x.price)) : null;
       b.lines.push({ id: 'x' + x.id, name: x.name, unit: x.unit || '', qty: num(x.qty),
-                     price: num(x.price), total: total, sc: 'extra', extra: true });
-      b.total = round2(b.total + total);
+                     price: xPriced ? num(x.price) : null, total: xTotal,
+                     priced: xPriced, unpriced: !xPriced && num(x.qty) > 0, sc: 'extra', extra: true });
+      b.total = round2(b.total + (xTotal || 0));
     });
-    var subtotal = 0;
-    bands.forEach(function (b) { subtotal = round2(subtotal + b.total); });
+    var subtotal = 0, unpriced = 0;
+    bands.forEach(function (b) {
+      subtotal = round2(subtotal + b.total);
+      b.lines.forEach(function (l) { if (l.unpriced) unpriced++; });
+    });
     var pct = project.supervisionPct == null ? 15 : num(project.supervisionPct);
     var supervision = round2(subtotal * pct / 100);
-    return { package: pkg, bands: bands, subtotal: subtotal, supervisionPct: pct,
+    return { package: pkg, bands: bands, subtotal: subtotal, unpricedCount: unpriced, hasUnpriced: unpriced > 0,
+             supervisionPct: pct,
              supervision: supervision, grandTotal: round2(subtotal + supervision),
              perM2: round2((subtotal + supervision) / (num(project.area) || 1)),
              measures: m };
@@ -288,7 +299,7 @@ nav.tabs a.on{color:var(--brand)}
 
   /* ---------- progress ---------- */
   function stageTemplate(m) {
-    var plasterDays = Math.max(1, Math.ceil((m.plaster / 100) * 5));
+    var plasterDays = Math.max(1, Math.ceil((m.area / 100) * 5));   /* his rule: 5 days per 100 m2 of flat */
     return [
       { id:'s1',  ar:'تعديلات معمارية',            days: 3 },
       { id:'s2',  ar:'تأسيس سباكة (والبؤج)',        days: 5 },
@@ -307,11 +318,12 @@ nav.tabs a.on{color:var(--brand)}
     ];
   }
   function dayDiff(a, b) {
-    return Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 86400000);
+    var A = new Date(a + 'T00:00:00'), B = new Date(b + 'T00:00:00');
+    return Math.round((B - A) / 86400000);
   }
   function addDays(d, n) {
     var t = new Date(d + 'T00:00:00'); t.setDate(t.getDate() + n);
-    return t.toISOString().slice(0, 10);
+    return fmtDate(t);
   }
   /* chain tasks from project.startDate; returns tasks with planned dates + status */
   function progress(project) {
@@ -371,8 +383,10 @@ nav.tabs a.on{color:var(--brand)}
         var nm = ci.it >= 0 ? (c[ci.it] || '').trim().replace(/^"|"$/g, '') : '';
         id = byName[nm] || '';
       }
-      var pr = num((c[ci.pr] || '').replace(/[^\d.\-]/g, ''));
+      var raw = (c[ci.pr] || '').trim();
       if (!id) { miss++; continue; }
+      if (raw === '') { miss++; continue; }
+      var pr = num(raw.replace(/[^\d.\-]/g, ''));
       prices[key][id] = pr; n++;
     }
     return { ok: n > 0, msg: 'اتقرأ ' + n + ' سعر' + (miss ? ' · ' + miss + ' سطر متجاهل' : ''), prices: prices };
@@ -446,6 +460,7 @@ nav.tabs a.on{color:var(--brand)}
     rows.push([{ v: 'العنوان: ' + (project.address || '') }, { v: 'المساحة: ' + (project.area || '') + ' م²' }]);
     rows.push([{ v: 'التاريخ: ' + (meta.date || '') }, { v: 'الحمامات: ' + res.measures.baths + ' · المطابخ: ' + res.measures.kitchens }]);
     if (meta.demoPrices) rows.push([{ v: 'تنبيه: الأسعار تجريبية ولم تُستورد أسعار المشروع بعد — غير صالحة للعميل', b: 1 }]);
+    if (meta.draft) rows.push([{ v: 'مسودة — ' + (meta.unpriced || 0) + ' بند من غير سعر · غير صالحة للعميل', b: 1 }]);
     rows.push([]);
     rows.push([{ v: 'م', b: 1 }, { v: 'البند', b: 1 }, { v: 'الوحدة', b: 1 }, { v: 'الكمية', b: 1 }, { v: 'سعر الوحدة', b: 1 }, { v: 'الإجمالي', b: 1 }]);
     var n = 0;
@@ -724,14 +739,19 @@ nav.tabs a.on{color:var(--brand)}
       '<span class="chip grey">محارة ' + n(r.measures.plaster) + ' م²</span>' +
       '<span class="chip grey">تنفيذ ' + pr.pct + '%</span></div></div>';
 
+    if (r.unpricedCount > 0) {
+      h += '<div class="banner" style="background:#fdeeee;border-color:#f3c9c6;color:#9c1c15">' +
+        '<span class="b">' + r.unpricedCount + ' بند من غير سعر</span>' +
+        'الإجمالي تحت ناقص ومش صالح للعميل لحد ما تحدد سعر كل بند. البنود من غير سعر معلّمة بالأحمر في القايمة.</div>';
+    }
     if (!S.pricesImported) {
       h += '<div class="banner"><span class="b">الأسعار لسه مش مستوردة</span>الكميات كلها محسوبة بقواعدك. ' +
         'استورد ملف الأسعار (CSV) أو اكتب سعر أي بند تحت على طول.' +
         '<div style="margin-top:8px"><button class="btn btn-sm btn-primary" onclick="A.importPrices()">استيراد الأسعار</button></div></div>';
     }
 
-    h += '<div class="actbar three"><button class="btn btn-sm" onclick="A.exportExcel()">📊 Excel</button>' +
-      '<button class="btn btn-sm" onclick="A.exportPdf()">📄 PDF</button>' +
+    h += '<div class="actbar three"><button class="btn btn-sm" onclick="A.tryExcel()">📊 Excel</button>' +
+      '<button class="btn btn-sm" onclick="A.tryPdf()">📄 PDF</button>' +
       '<button class="btn btn-sm" onclick="A.copyText()">📋 نص</button></div>';
 
     r.bands.forEach(function (b) {
@@ -751,7 +771,7 @@ nav.tabs a.on{color:var(--brand)}
           '<div class="tot">' + (S.pricesImported ? money(l.total) : '') + '</div></div><div class="l2">' +
           '<span class="u">' + esc(l.unit || '—') + '</span>' +
           '<span class="mini">كمية <input inputmode="decimal" ' + attr + ' data-k="qty" value="' + n(l.qty) + '"></span>' +
-          '<span class="mini">سعر <input inputmode="decimal" ' + attr + ' data-k="price" value="' + (l.price ? n(l.price) : '') + '"></span>' +
+          '<span class="mini" style="' + (l.unpriced ? 'border-color:#e3b4b0;background:#fdf1f0' : '') + '">سعر <input inputmode="decimal" ' + attr + ' data-k="price" value="' + (l.priced ? n(l.price) : '') + '" placeholder="' + (l.unpriced ? 'ناقص' : '') + '"></span>' +
           (l.sc === 'win' ? '' : '<button class="btn btn-sm btn-ghost" style="margin-inline-start:auto;padding:2px 6px" onclick="A.delLine(\'' + l.id + '\',\'' + b.no + '\')">🗑</button>') +
           '</div></div>';
       });
@@ -1100,10 +1120,28 @@ nav.tabs a.on{color:var(--brand)}
     setTimeout(function () { URL.revokeObjectURL(u); a.remove(); }, 4000);
   }
 
-  A.exportExcel = function () {
+  function exportGuard(kind) {
     var p = project(); if (!p) return;
     var r = E.build(D(), p, S.prices);
-    var bytes = E.boqXlsx(p, r, { company: S.settings.company, date: today(), demoPrices: !S.pricesImported });
+    if (r.unpricedCount > 0) {
+      openSheet('الملف مش جاهز للعميل',
+        '<div class="card"><div class="b" style="color:#9c1c15;margin-bottom:6px">' + r.unpricedCount + ' بند من غير سعر</div>' +
+        '<div class="small" style="line-height:1.9">الإجمالي الحالي ناقص. حدد سعر كل بند الأول، أو نزّل الملف كمسودة واضحة إنها ناقصة.</div></div>' +
+        '<button class="btn btn-primary" style="width:100%;padding:13px;margin-bottom:8px" onclick="A.closeSheet()">أكمل الأسعار</button>' +
+        '<button class="btn" style="width:100%;padding:13px" onclick="A.closeSheet();' + (kind === 'pdf' ? 'A.exportPdf' : 'A.exportExcel') + '(true)">تنزيل كمسودة</button>');
+      return;
+    }
+    (kind === 'pdf' ? A.exportPdf : A.exportExcel)(false);
+  }
+
+  A.tryExcel = function () { exportGuard('excel'); };
+  A.tryPdf = function () { exportGuard('pdf'); };
+
+  A.exportExcel = function (draft) {
+    var p = project(); if (!p) return;
+    var r = E.build(D(), p, S.prices);
+    var bytes = E.boqXlsx(p, r, { company: S.settings.company, date: today(), demoPrices: !S.pricesImported,
+                                  draft: !!draft, unpriced: r.unpricedCount });
     var name = 'مقايسة-' + (p.client || p.name || 'مشروع').replace(/[\\/:*?"<>|]/g, '') + '-' + pk(p.pkg) + '.xlsx';
     shareOrDownload(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), name, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   };
@@ -1123,10 +1161,10 @@ nav.tabs a.on{color:var(--brand)}
     else toast('مش مدعوم');
   };
 
-  A.exportPdf = function () {
+  A.exportPdf = function (draft) {
     var p = project(); if (!p) return;
     var r = E.build(D(), p, S.prices);
-    var pages = renderBoqPages(p, r);
+    var pages = renderBoqPages(p, r, !!draft);
     var imgs = pages.map(function (c) { return { w: c.width, h: c.height, bytes: dataUrlBytes(c.toDataURL('image/jpeg', 0.9)) }; });
     var bytes = buildPdf(imgs);
     var name = 'مقايسة-' + (p.client || p.name || 'مشروع').replace(/[\\/:*?"<>|]/g, '') + '-' + pk(p.pkg) + '.pdf';
@@ -1140,7 +1178,7 @@ nav.tabs a.on{color:var(--brand)}
   }
 
   /* canvas page renderer */
-  function renderBoqPages(p, r) {
+  function renderBoqPages(p, r, draft) {
     var W = 1240, H = 1754, M = 56;
     var pages = [], c, x, y;
     var F = '"Segoe UI",Tahoma,"Noto Naskh Arabic",Arial,sans-serif';
@@ -1186,7 +1224,8 @@ nav.tabs a.on{color:var(--brand)}
       x.fillText(String(kv[1]).slice(0, 42), rx - 110, y + row * 28);
     });
     y += 3 * 28 + 14;
-    if (!S.pricesImported) { text('تنبيه: الأسعار غير مستوردة بعد — المقايسة كميات فقط', 17, 700, '#9c1c15'); y += 26; }
+    if (draft || r.unpricedCount > 0) { text('مسودة — ' + r.unpricedCount + ' بند من غير سعر · غير صالحة للعميل', 17, 700, '#9c1c15'); y += 26; }
+    else if (!S.pricesImported) { text('تنبيه: الأسعار غير مستوردة بعد — المقايسة كميات فقط', 17, 700, '#9c1c15'); y += 26; }
 
     /* table */
     var cols = [{ w: 44, t: 'م' }, { w: 560, t: 'البند' }, { w: 96, t: 'الوحدة' }, { w: 108, t: 'الكمية' }, { w: 136, t: 'السعر' }, { w: 184, t: 'الإجمالي' }];
