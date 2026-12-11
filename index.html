@@ -953,7 +953,7 @@ nav.tabs a.on{color:var(--brand)}
       '<input value="' + esc(S.settings.company || '') + '" onchange="A.setCompany(this.value)"></div></div>';
     h += '<div class="card"><div class="b" style="margin-bottom:8px">حزمة المقايسة</div>' +
       '<div class="small muted" style="margin-bottom:10px;line-height:1.8">' +
-      (S.pack ? 'الحزمة محمّلة على جهازك: ' + esc(S.pack.name || '') + ' · ' + D().items.length + ' بند.'
+      (S.pack ? 'الحزمة محمّلة على جهازك: ' + esc(S.pack.name || 'حزمة المقايسة') + ' · ' + D().items.length + ' بند.'
               : 'التطبيق شغال دلوقتي على بيانات تجريبية (٤ بنود). حمّل حزمتك مرة واحدة عشان تشتغل ببنودك وأسعارك.') + '</div>' +
       '<button class="btn btn-primary" style="width:100%;padding:13px" onclick="A.importPack()">اختيار ملف الحزمة</button>' +
       '<div class="small muted" style="margin-top:10px;line-height:1.9">' +
@@ -1019,6 +1019,7 @@ nav.tabs a.on{color:var(--brand)}
     else if (j && j.items && j.items.length) pack = j;
     else if (j && j.pack && j.pack.items) pack = j.pack;
     if (!pack) { packError('الملف JSON سليم بس مش حزمة مقايسة — مفيش فيه بنود (' + label + ').'); return; }
+    pack.name = pack.name || j.name || 'حزمة المقايسة';
     S.pack = pack;
     var msg = 'اتحمّلت الحزمة: ' + pack.items.length + ' بند';
     var prices = j.prices || (j.data && j.data.prices) || null;
