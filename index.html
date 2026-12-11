@@ -951,10 +951,18 @@ nav.tabs a.on{color:var(--brand)}
     var h = '<div class="topbar"><div class="wrap"><h1>المزيد</h1></div></div><div class="wrap">';
     h += '<div class="card"><div class="field" style="margin:0"><label>اسم الشركة على المقايسة</label>' +
       '<input value="' + esc(S.settings.company || '') + '" onchange="A.setCompany(this.value)"></div></div>';
-    h += '<div class="card tight"><div class="list">' +
-      '<div class="item" onclick="A.importPrices()"><div><div class="t">استيراد الأسعار (CSV)</div><div class="s">' +
+    h += '<div class="card"><div class="b" style="margin-bottom:8px">حزمة المقايسة</div>' +
+      '<div class="small muted" style="margin-bottom:10px;line-height:1.8">' +
+      (S.pack ? 'الحزمة محمّلة على جهازك: ' + esc(S.pack.name || '') + ' · ' + D().items.length + ' بند.'
+              : 'التطبيق شغال دلوقتي على بيانات تجريبية (٤ بنود). حمّل حزمتك مرة واحدة عشان تشتغل ببنودك وأسعارك.') + '</div>' +
+      '<button class="btn btn-primary" style="width:100%;padding:13px" onclick="A.importPack()">اختيار ملف الحزمة</button>' +
+      '<div class="small muted" style="margin-top:10px;line-height:1.9">' +
+      '<b>على الآيفون:</b> افتح ملف <span style="direction:ltr;display:inline-block">boq-pack-eslam.json</span> من واتساب ← زرار المشاركة ← «حفظ في الملفات» ← On My iPhone. بعد كده اضغط الزرار اللي فوق واختار الملف من نفس المكان.<br>' +
+      'الاستيراد بيحفظ البنود والأسعار على الموبايل نفسه، مش على أي سيرفر، وبيتعمل مرة واحدة بس.</div>' +
+      '<button class="btn btn-sm btn-ghost" style="width:100%;margin-top:10px" onclick="A.pastePack()">مش لاقي الملف؟ الصق محتواه هنا</button></div>' +
+      '<div class="card tight"><div class="list">' +
+      '<div class="item" onclick="A.importPrices()"><div><div class="t">استيراد الأسعار بس (CSV)</div><div class="s">' +
       (S.pricesImported ? 'الأسعار مستوردة' : 'لسه مش مستوردة') + ' · بند لكل سطر</div></div><div class="end">›</div></div>' +
-      '<div class="item" onclick="A.importPack()"><div><div class="t">استيراد حزمة المقايسة (JSON)</div><div class="s">' + (S.pack ? 'الحزمة محمّلة: ' + (S.pack.name||'') : 'التطبيق شغال على بيانات تجريبية') + '</div></div><div class="end">›</div></div>' +
       '<div class="item" onclick="A.backup()"><div><div class="t">نسخة احتياطية</div><div class="s">كل المشاريع والأسعار والدليل في ملف واحد</div></div><div class="end">›</div></div>' +
       '<div class="item" onclick="A.restore()"><div><div class="t">استعادة نسخة</div><div class="s">من ملف النسخة الاحتياطية</div></div><div class="end">›</div></div>' +
       '</div></div>';
@@ -985,29 +993,74 @@ nav.tabs a.on{color:var(--brand)}
     inp.click();
   };
 
+  A.closeSheet = closeSheet;
+
+  function packError(msg) {
+    openSheet('الملف مش مقروء',
+      '<div class="card"><div class="b" style="color:#b3261e;margin-bottom:6px">مش عارف أستخدم الملف ده</div>' +
+      '<div class="small" style="line-height:1.9">' + esc(msg) + '</div></div>' +
+      '<div class="card"><div class="b small" style="margin-bottom:6px">الملف الصح</div>' +
+      '<div class="small muted" style="line-height:1.9">اسمه <b>boq-pack-eslam.json</b> وحجمه حوالي ١٥٠ كيلوبايت.<br>' +
+      'على الآيفون: افتح الملف من واتساب ← زرار المشاركة ← «حفظ في الملفات» ← On My iPhone. بعد كده ارجع هنا واختاره من نفس المكان.</div></div>' +
+      '<button class="btn btn-primary" style="width:100%;padding:13px;margin-bottom:8px" onclick="A.importPack()">اختيار ملف تاني</button>' +
+      '<button class="btn" style="width:100%;padding:13px" onclick="A.pastePack()">أو الصق محتوى الملف</button>');
+  }
+
+  function applyPackText(text, label) {
+    text = String(text || '').replace(/^\uFEFF/, '').trim();
+    if (!text) { packError('الملف فاضي (' + label + ').'); return; }
+    var j = null;
+    try { j = JSON.parse(text); } catch (e) {
+      packError('اللي اختارته (' + label + ') مش JSON صالح. بدايته: «' + text.slice(0, 40).replace(/\s+/g, ' ') + '…»');
+      return;
+    }
+    var pack = null;
+    if (j && j.data && j.data.items) pack = j.data;
+    else if (j && j.items && j.items.length) pack = j;
+    else if (j && j.pack && j.pack.items) pack = j.pack;
+    if (!pack) { packError('الملف JSON سليم بس مش حزمة مقايسة — مفيش فيه بنود (' + label + ').'); return; }
+    S.pack = pack;
+    var msg = 'اتحمّلت الحزمة: ' + pack.items.length + ' بند';
+    var prices = j.prices || (j.data && j.data.prices) || null;
+    if (prices && prices.length) {
+      var txt = 'id,package,item_ar,unit_price_egp\n' + prices.map(function (r) {
+        return [r.id, r.package, '"' + String(r.item_ar || '').replace(/"/g, '""') + '"', r.unit_price_egp].join(',');
+      }).join('\n');
+      var pr = E.importPricesCsv(txt, pack);
+      if (pr.ok) { S.prices = pr.prices; S.pricesImported = true; msg += ' و ' + prices.length + ' سعر'; }
+    }
+    save(); closeSheet(); route(); toast(msg);
+  }
+
+  A.applyPaste = function () {
+    var t = $('pk_text');
+    applyPackText(t ? t.value : '', 'نص ملصوق');
+  };
+
+  A.pastePack = function () {
+    openSheet('الصق محتوى الحزمة',
+      '<div class="small muted" style="line-height:1.9;margin-bottom:10px">افتح ملف الحزمة على الكمبيوتر أو من تطبيق الملفات، اختار الكل وانسخ، والصق هنا. مفيد لو متصفح الآيفون مش بيوريك الملف.</div>' +
+      '<div class="field"><textarea id="pk_text" rows="8" placeholder="الصق هنا محتوى boq-pack-eslam.json" style="direction:ltr;text-align:left;font-size:12px"></textarea></div>' +
+      '<button class="btn btn-primary" style="width:100%;padding:13px" onclick="A.applyPaste()">تحميل الحزمة</button>');
+  };
+
   A.importPack = function () {
-    var inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
+    var inp = document.createElement('input');
+    inp.type = 'file';
+    inp.setAttribute('accept', '');          /* no filter: iOS greys out .json files otherwise */
+    inp.style.position = 'fixed'; inp.style.left = '-9999px'; inp.style.top = '0';
+    document.body.appendChild(inp);
+    function done() { try { inp.remove(); } catch (e) {} }
     inp.onchange = function () {
-      var f = inp.files[0]; if (!f) return;
+      var f = inp.files && inp.files[0];
+      if (!f) { done(); return; }
+      var label = f.name + ' · ' + Math.round((f.size || 0) / 1024) + 'KB';
       var rd = new FileReader();
-      rd.onload = function () {
-        try {
-          var j = JSON.parse(String(rd.result));
-          if (!j.data || !j.data.items) throw new Error('bad');
-          S.pack = j.data;
-          if (j.prices && j.prices.length) {
-            var txt = 'id,package,item_ar,unit_price_egp\n' + j.prices.map(function (r) {
-              return [r.id, r.package, '"' + String(r.item_ar).replace(/"/g, '""') + '"', r.unit_price_egp].join(',');
-            }).join('\n');
-            var pr = E.importPricesCsv(txt, S.pack);
-            if (pr.ok) { S.prices = pr.prices; S.pricesImported = true; }
-          }
-          save(); route(); toast('اتحمّلت الحزمة على جهازك');
-        } catch (e) { toast('الملف مش حزمة صالحة'); }
-      };
-      rd.readAsText(f, 'utf-8');
+      rd.onerror = function () { done(); packError('مش قادر أقرا الملف (' + label + '). جرّب تحفظه في «الملفات» وتختاره من هناك.'); };
+      rd.onload = function () { done(); applyPackText(String(rd.result || ''), label); };
+      rd.readAsText(f);
     };
-    inp.click();
+    inp.click();   /* must stay inside the tap handler */
   };
 
   A.backup = function () {
